@@ -12,6 +12,10 @@ This project follows [Semantic Versioning](https://semver.org/): `vMAJOR.MINOR.P
 
 ---
 
+## [v1.4.7] — 2026-12-01
+
+- Footer is smaller: smaller text, tighter spacing and less padding, so it fits on one line on an iPhone in landscape and the camera grid gets the room back. iOS no longer enlarges the page's text in landscape
+
 ## [v1.4.6] — 2026-11-19
 
 - worker.js: fixed v1.4.5's cached answers sending two values in `Access-Control-Allow-Origin` (`*, https://rjlcode.github.io`), which browsers reject, so the page fell back to its saved camera list. The header now has exactly one value. **Needs `npx wrangler deploy`**

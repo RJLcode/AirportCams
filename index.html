@@ -40,6 +40,7 @@
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; width: 100%; overflow: hidden; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* stop iOS enlarging text in landscape */
 
   body {
     background: var(--bg); color: var(--text);
@@ -226,8 +227,8 @@
 
   .copyright-note {
     flex-shrink: 0; text-align: center; font-family: 'Share Tech Mono', monospace;
-    font-size: 10px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase;
-    padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px));
+    font-size: 9px; line-height: 1.4; color: var(--muted); letter-spacing: 1px; text-transform: uppercase;
+    padding: 3px 12px calc(3px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--border);
   }
   .copyright-note a { color: var(--text); text-decoration: none; }
@@ -307,8 +308,8 @@
 (function () {
   "use strict";
 
-  var APP_VERSION  = "1.4.6";
-  var APP_RELEASED = "2026-11-19";
+  var APP_VERSION  = "1.4.7";
+  var APP_RELEASED = "2026-12-01";
   var WORKER_URL   = "https://fr24-cams.yanks126.workers.dev";
   var LIST_REFRESH = 5 * 60 * 1000;
   // Player hosts, tried in this order when YouTube refuses a camera. youtube-nocookie.com plays on iPhone Safari,
