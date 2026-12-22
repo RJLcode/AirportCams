@@ -12,6 +12,11 @@ This project follows [Semantic Versioning](https://semver.org/): `vMAJOR.MINOR.P
 
 ---
 
+## [v1.4.8] — 2026-12-22
+
+- worker.js: the live camera list now comes from YouTube's official Data API instead of reading YouTube's web page, so a page redesign can't break it. **Needs a `YOUTUBE_KEY` secret and `npx wrangler deploy`**
+- worker.js: the time limit covers the whole check (9 seconds), so the worker answers before the page stops waiting
+
 ## [v1.4.7] — 2026-12-01
 
 - Footer is smaller: smaller text, tighter spacing and less padding, so it fits on one line on an iPhone in landscape and the camera grid gets the room back. iOS no longer enlarges the page's text in landscape
