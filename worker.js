@@ -11,9 +11,15 @@
 //
 // The cameras get a new video ID whenever a stream restarts, so the page asks for whatever is live
 // instead of keeping a fixed list. Results are cached for 5 minutes per Cloudflare edge location.
+//
+// Needs one secret, a YouTube Data API v3 key: npx wrangler secret put YOUTUBE_KEY
 
-// Flightradar24's YouTube channel (@Flightradar24DotCom), "Live" tab
-const FR24_STREAMS = "https://www.youtube.com/channel/UCcGI_kXwKl_QhyW9jK_8gIA/streams";
+// Every video on Flightradar24's YouTube channel (@Flightradar24DotCom), newest first
+const FR24_UPLOADS = "UUcGI_kXwKl_QhyW9jK_8gIA";
+const YT_API = "https://www.googleapis.com/youtube/v3/";
+// A stream keeps its place in the list by start date, so one that has run for a year sits well down it.
+// Each page is 50 videos and costs 2 of the key's 10,000 free daily quota units.
+const PAGES = 3;
 const CAMS_TTL = 300; // seconds
 
 // Only the live site may read the list from a browser
@@ -22,7 +28,7 @@ const CORS = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Vary": "Origin",
 };
-const FETCH_TIMEOUT_MS = 10000;
+const CHECK_TIMEOUT_MS = 9000; // for all YouTube calls together; the page gives up on the worker after 10 s
 
 function json(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -31,41 +37,38 @@ function json(body, status = 200, extra = {}) {
   });
 }
 
-// Pulls the currently-live videos out of the channel page's embedded ytInitialData JSON.
-// YouTube has used both shapes below for channel grids, so handle either.
-function parseLiveStreams(html) {
-  const marker = "var ytInitialData = ";
-  const start = html.indexOf(marker);
-  if (start < 0) throw new Error("channel page layout not recognized");
-  const end = html.indexOf(";</script>", start);
-  const data = JSON.parse(html.slice(start + marker.length, end));
-
-  const streams = [];
-  const seen = new Set();
-  const add = (id, title, node) => {
-    const raw = JSON.stringify(node);
-    const live = raw.includes("BADGE_STYLE_LIVE") || raw.includes("BADGE_STYLE_TYPE_LIVE_NOW");
-    if (id && live && !seen.has(id)) { seen.add(id); streams.push({ id, title: title || id }); }
-  };
-  const walk = (o) => {
-    if (Array.isArray(o)) { o.forEach(walk); return; }
-    if (!o || typeof o !== "object") return;
-    if (o.lockupViewModel) {
-      const l = o.lockupViewModel;
-      const t = l.metadata && l.metadata.lockupMetadataViewModel && l.metadata.lockupMetadataViewModel.title;
-      add(l.contentId, t && t.content, l.contentImage);
-    } else if (o.videoRenderer) {
-      const v = o.videoRenderer;
-      const t = v.title && v.title.runs && v.title.runs[0];
-      add(v.videoId, t && t.text, [v.badges, v.thumbnailOverlays]);
-    }
-    Object.values(o).forEach(walk);
-  };
-  walk(data);
-  return streams;
+async function youtube(env, signal, method, params) {
+  const res = await fetch(YT_API + method + "?" + new URLSearchParams({ ...params, key: env.YOUTUBE_KEY }), { signal });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    // e.g. "quotaExceeded". Only the short reason code is passed on, never the request URL, which holds the key.
+    const err = data.error && data.error.errors && data.error.errors[0];
+    throw new Error("YouTube returned " + res.status + (err && err.reason ? " (" + err.reason + ")" : ""));
+  }
+  return data;
 }
 
-async function liveCams(ctx) {
+async function findLiveStreams(env) {
+  const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+  const pages = [];
+  let pageToken = "";
+  for (let i = 0; i < PAGES; i++) {
+    const page = await youtube(env, signal, "playlistItems", {
+      part: "contentDetails", playlistId: FR24_UPLOADS, maxResults: "50", ...(pageToken && { pageToken }),
+    });
+    pages.push((page.items || []).map((v) => v.contentDetails.videoId));
+    pageToken = page.nextPageToken;
+    if (!pageToken) break;
+  }
+
+  const details = await Promise.all(pages.filter((ids) => ids.length).map((ids) =>
+    youtube(env, signal, "videos", { part: "snippet", id: ids.join(","), fields: "items(id,snippet(title,liveBroadcastContent))" })));
+  return details.flatMap((d) => d.items || [])
+    .filter((v) => v.snippet.liveBroadcastContent === "live")
+    .map((v) => ({ id: v.id, title: v.snippet.title || v.id }));
+}
+
+async function liveCams(env, ctx) {
   const cache = caches.default;
   const key = new Request("https://cams.cache/fr24");
   const hit = await cache.match(key);
@@ -78,16 +81,8 @@ async function liveCams(ctx) {
     return new Response(hit.body, { headers });
   }
 
-  const res = await fetch(FR24_STREAMS, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
-      "Accept-Language": "en-US,en;q=0.9",
-      "Cookie": "SOCS=CAI", // skip the EU cookie-consent interstitial
-    },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!res.ok) return json({ error: "YouTube returned " + res.status }, 502);
-  const streams = parseLiveStreams(await res.text());
+  if (!env.YOUTUBE_KEY) return json({ error: "YOUTUBE_KEY is not configured" }, 500);
+  const streams = await findLiveStreams(env);
   if (!streams.length) return json({ error: "no live streams found" }, 502);
 
   const out = json({ updated: new Date().toISOString(), streams }, 200, { "Cache-Control": "public, max-age=" + CAMS_TTL });
@@ -100,7 +95,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (request.method !== "GET") return json({ error: "method not allowed" }, 405);
     try {
-      return await liveCams(ctx);
+      return await liveCams(env, ctx);
     } catch (err) {
       return json({ error: err.message }, 502);
     }
